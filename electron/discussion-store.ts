@@ -1,15 +1,15 @@
 import {mkdir,readFile,writeFile,rename,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {z} from 'zod';
-import {discussionSchema,paneIdSchema,type DiscussionState} from './contracts';
+import {discussionSchema,paneIdSchema,paneIds,type DiscussionState} from './contracts';
 const stamp=z.string().max(64);
 const storedSchema=z.object({
   runId:z.string().uuid().optional(),status:z.enum(['idle','running','stopping','completed','stopped','error']),config:discussionSchema.optional(),
   messages:z.array(z.object({id:z.string().uuid(),provider:paneIdSchema,round:z.number().int().min(1).max(250),text:z.string().max(12000),model:z.string().max(200),agreement:z.boolean().optional(),createdAt:stamp}).strict()).max(150),
-  batches:z.array(z.object({startRound:z.number().int().min(1).max(250),rounds:z.number().int().min(1).max(5),messageStart:z.number().int().min(0).max(150),instruction:z.string().max(3000),participants:z.array(paneIdSchema).min(2).max(3).refine(ids=>new Set(ids).size===ids.length).optional(),createdAt:stamp}).strict()).max(21).optional(),
-  models:z.object({claude:z.string().max(200).optional(),antigravity:z.string().max(200).optional(),codex:z.string().max(200).optional()}).strict().optional(),
+  batches:z.array(z.object({startRound:z.number().int().min(1).max(250),rounds:z.number().int().min(1).max(5),messageStart:z.number().int().min(0).max(150),instruction:z.string().max(3000),participants:z.array(paneIdSchema).min(2).max(paneIds.length).refine(ids=>new Set(ids).size===ids.length).optional(),createdAt:stamp}).strict()).max(21).optional(),
+  models:z.partialRecord(paneIdSchema,z.string().max(200)).optional(),
   current:paneIdSchema.optional(),error:z.string().max(10000).optional(),errorKind:z.enum(['timeout','interrupted']).optional(),endReason:z.enum(['agreement','round-limit']).optional(),
-  pendingTurn:z.object({round:z.number().int().min(1).max(250),endRound:z.number().int().min(1).max(250),providerIndex:z.number().int().min(0).max(2)}).strict().optional(),turnDeadlineAt:z.number().finite().positive().optional(),
+  pendingTurn:z.object({round:z.number().int().min(1).max(250),endRound:z.number().int().min(1).max(250),providerIndex:z.number().int().min(0).max(paneIds.length-1)}).strict().optional(),turnDeadlineAt:z.number().finite().positive().optional(),
   storageError:z.string().max(1000).optional(),updatedAt:stamp
 }).strict();
 export class DiscussionStore{

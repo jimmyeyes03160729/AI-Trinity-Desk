@@ -27,6 +27,7 @@ export type BackendHost = {
   emit: (channel: string, payload: unknown) => void;
   // The web server has no renderer able to apply backpressure per client.
   autoAck?: boolean;
+  allowDiscussionProject?: (folder: string) => boolean;
 };
 export type Handler = (value: unknown) => unknown;
 
@@ -89,7 +90,7 @@ export async function createBackend(host: BackendHost) {
   const discussionStore=new DiscussionStore(path.join(userData,'discussions','latest.json'));
   let restoredDiscussion:DiscussionState|undefined;
   try{restoredDiscussion=await discussionStore.load();}catch(error){restoredDiscussion={status:'idle',messages:[],updatedAt:new Date().toISOString(),storageError:error instanceof Error?error.message:String(error)};}
-  const discussions=new DiscussionManager(createDiscussionRunner(userData,env),state=>host.emit('discussion:event',state),restoredDiscussion,state=>discussionStore.save(state));
+  const discussions=new DiscussionManager(createDiscussionRunner(userData,env),state=>host.emit('discussion:event',state),restoredDiscussion,state=>discussionStore.save(state),host.allowDiscussionProject);
   const installers = new InstallerManager(() => settings,env,path.join(userData,'installers'),states => host.emit('installers:event',states),process.platform,{
     download:(url,signal)=>downloadInstaller(url,signal,systemFetch),
     native:async(id,environment,signal,log)=>{

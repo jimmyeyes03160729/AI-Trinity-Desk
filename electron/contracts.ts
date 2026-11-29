@@ -46,12 +46,17 @@ export type InstallState = { id: PaneId; status: InstallStatus; message: string;
 export type ModelChoice={id:string;name:string};
 export type UsageWindow={label:string;usedPercent:number;remainingPercent:number;resetsAt?:number};
 export type ProviderInfo={id:PaneId;models:ModelChoice[];windows:UsageWindow[];usageText?:string;message:string;source:string;updatedAt:string};
+export const discussionProjectsSchema=z.partialRecord(paneIdSchema,z.object({
+  folder:z.string().min(1).max(4096),
+  files:z.array(z.string().trim().min(1).max(1024)).min(1).max(3)
+}).strict());
 export const discussionSchema=z.object({
   topic:z.string().trim().min(1).max(6000),
   participants:z.array(paneIdSchema).min(2).max(paneIds.length).refine(ids=>new Set(ids).size===ids.length,'參與的 AI 不可重複'),
   rounds:z.number().int().min(1).max(5),
   timeoutSeconds:z.number().int().min(30).max(600).default(180),
-  autoStopAgreement:z.boolean().optional()
+  autoStopAgreement:z.boolean().optional(),
+  projects:discussionProjectsSchema.optional()
 }).strict();
 export type DiscussionConfig=z.infer<typeof discussionSchema>;
 export const continueDiscussionSchema=z.object({runId:z.string().uuid(),instruction:z.string().trim().max(3000),rounds:z.number().int().min(1).max(5),timeoutSeconds:z.number().int().min(30).max(600).default(180),participants:z.array(paneIdSchema).min(2).max(paneIds.length).refine(ids=>new Set(ids).size===ids.length,'回答順序不可重複').optional()}).strict();

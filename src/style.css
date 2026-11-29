@@ -55,3 +55,5 @@
 .app-shell.compact .command-line{padding:0 10px 6px;min-height:20px}
 .app-shell.compact .terminal-toolbar{padding:2px 4px}
 .app-shell.compact .terminal-frame{padding:6px 6px 6px 8px}
+
+.discussion-projects{min-width:0;overflow-wrap:anywhere}.discussion-projects>label{margin-bottom:6px}.discussion-projects>label:first-of-type{display:block}.discussion-projects small{color:#8da5bf}
