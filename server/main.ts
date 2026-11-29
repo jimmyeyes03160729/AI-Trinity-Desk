@@ -59,9 +59,9 @@ async function main() {
       socket.send(message);
     }
   }
-  const backend = await createBackend({ userData: config.dataDir, home, runtime: `web ${version}`, emit: broadcast, autoAck: true });
-
   const inRoots = (target: string) => roots.some(root => { const relative = path.relative(root, target); return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)); });
+
+  const backend = await createBackend({ userData: config.dataDir, home, runtime: `web ${version}`, emit: broadcast, autoAck: true, allowDiscussionProject: inRoots });
   const web = new Map<string, (value: unknown) => unknown>();
   web.set('fs:list', async value => {
     const requested = z.string().max(4096).optional().parse(value);

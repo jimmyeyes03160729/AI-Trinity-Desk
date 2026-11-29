@@ -7,18 +7,27 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const artifacts=path.join(root,'test-results');await fs.mkdir(artifacts,{recursive:true});
 const profile=await fs.mkdtemp(path.join(artifacts,'discussion-profile-'));
-await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({version:1,projectPath:'',commands:{claude:{executable:'claude',args:[]},antigravity:{executable:'agy',args:[]},codex:{executable:'codex',args:[]}},layout:'columns',sizes:[34,33,33],fontSize:14,autoInstallMissing:false,models:{claude:'sonnet',antigravity:'',codex:'fixture-model'}}));
+await fs.writeFile(path.join(profile,'project-notes.md'),'PROJECT_CONTEXT_FIXTURE');
+await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({version:1,projectPath:profile,commands:{claude:{executable:'claude',args:[]},antigravity:{executable:'agy',args:[]},codex:{executable:'codex',args:[]}},layout:'columns',sizes:[34,33,33],fontSize:14,autoInstallMissing:false,models:{claude:'sonnet',antigravity:'',codex:'fixture-model'}}));
 const bundle=path.join(artifacts,'discussion-test.cjs');
 await build({entryPoints:[path.join(root,'tests/discussion-test-exports.ts')],outfile:bundle,bundle:true,platform:'node',format:'cjs'});
 const env={...process.env,TRINITY_TEST_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const packaged=process.env.TRINITY_PACKAGED_EXE,prefix=packaged?'packaged-':'';
 let app;
+async function exitFixture(app){
+  const process=app.process();
+  if(process.exitCode!==null||process.signalCode!==null)return;
+  const exited=new Promise(resolve=>process.once('exit',resolve));
+  await app.evaluate(({app})=>app.exit(0)).catch(()=>{});
+  await exited;
+}
 async function installMock(){
   await app.evaluate(async({ipcMain,BrowserWindow},{bundle,fixture,nodeExe,cwd})=>{
     const require=process.getBuiltinModule('module').createRequire(bundle);const {DiscussionManager,DiscussionStore,DiscussionTimeoutError,runDiscussionProcess,parseDiscussionReply}=require(bundle);
     const path=process.getBuiltinModule('path');const store=new DiscussionStore(path.join(cwd,'discussions','latest.json'));let timedOut=false;
     const manager=new DiscussionManager(async(id,_model,prompt,_settings,signal,_timeout,_runId,clock)=>{
       const json=JSON.parse(prompt.slice(prompt.indexOf('{"topic"')));
+      if(json.topic.includes('Synthetic multi-AI relay test')&&json.projectFiles?.[0]?.text!=='PROJECT_CONTEXT_FIXTURE')throw new Error('Project context missing');
       const round=prompt.match(/第 (\d+)\/(\d+) 輪/);if(round&&round[1]===round[2]&&!prompt.includes('最後一輪：每一位 AI'))throw new Error('Final-round notice missing');
       if(json.topic.includes('TIMEOUT_FIXTURE')&&id==='codex'&&!timedOut){timedOut=true;throw new DiscussionTimeoutError();}
       const mode=json.topic.includes('HANG_FIXTURE')?'hang':json.topic.includes('FAIL_FIXTURE')&&id==='codex'?'fail':'reply';
@@ -26,7 +35,7 @@ async function installMock(){
       return parseDiscussionReply('claude',result)+(json.topic.includes('CONSENSUS_FIXTURE')?'\n[[TRINITY_AGREE]]':'');
     },state=>BrowserWindow.getAllWindows()[0].webContents.send('discussion:event',state),await store.load(),state=>store.save(state));
     for(const channel of ['discussion:state','discussion:start','discussion:stop','discussion:continue','discussion:extend','discussion:retry'])ipcMain.removeHandler(channel);
-    const settings={version:1,projectPath:'',commands:{claude:{executable:'claude',args:[]},antigravity:{executable:'agy',args:[]},codex:{executable:'codex',args:[]}},models:{claude:'sonnet',antigravity:'',codex:'fixture-model'}};
+    const settings={version:1,projectPath:cwd,projectMode:'shared',commands:{claude:{executable:'claude',args:[]},antigravity:{executable:'agy',args:[]},codex:{executable:'codex',args:[]}},models:{claude:'sonnet',antigravity:'',codex:'fixture-model'}};
     const handle=(channel,fn)=>ipcMain.handle(channel,async(_event,value)=>{try{return {ok:true,value:await fn(value)};}catch(error){return {ok:false,error:error.message};}});
     handle('discussion:state',async()=>{await manager.flush();return manager.snapshot;});
     handle('discussion:start',config=>manager.start(config,settings));
@@ -58,6 +67,9 @@ try{
   await expect(panel.getByRole('button',{name:'Claude Code 提前回答',exact:true})).toBeDisabled();
   await expect(panel.getByRole('button',{name:'Codex CLI 延後回答',exact:true})).toBeDisabled();
   await expect(panel.getByRole('button',{name:'Antigravity CLI 提前回答',exact:true})).toBeDisabled();
+  await panel.getByRole('checkbox',{name:'加入專案檔案'}).check();
+  await expect(panel.getByRole('button',{name:'開始討論',exact:true})).toBeDisabled();
+  await panel.getByRole('textbox',{name:/共用專案檔案/}).fill('project-notes.md');
   await panel.getByRole('button',{name:'開始討論',exact:true}).click();
   await expect(panel.getByRole('textbox',{name:'討論主題',exact:true})).toBeDisabled();
   await expect(panel.getByRole('button',{name:'Codex CLI 提前回答',exact:true})).toBeDisabled();
@@ -87,7 +99,7 @@ try{
   expect(continued.runId).toBe(original.runId);expect(continued.messages.slice(0,4)).toEqual(original.messages);
   expect(continued.messages.slice(4).map(m=>m.provider)).toEqual(['codex','claude']);
   await page.screenshot({path:path.join(artifacts,`${prefix}discussion-continued.png`)});
-  await app.close();
+  await exitFixture(app);
   app=await electron.launch({executablePath:packaged||electronPath,args:packaged?[`--user-data-dir=${profile}`]:[root],env});
   page=await app.firstWindow();await page.getByRole('heading',{name:'AI Trinity Desk V1.3.0'}).waitFor();
   // Native main process restores the saved transcript without any model request.
@@ -134,7 +146,7 @@ try{
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1024,700));
   const fits=await panel.evaluate(node=>{const box=node.getBoundingClientRect();const footer=document.querySelector('.app-footer').getBoundingClientRect();return box.bottom<=footer.top+1&&box.width>800;});expect(fits).toBe(true);
   await page.screenshot({path:path.join(artifacts,`${prefix}discussion-compact.png`)});
-  const report={passed:true,packaged:!!packaged,version:'1.3.0',timestamp:new Date().toISOString(),checks:['discussion IPC rejects duplicate participants and invalid continuation / extension','requires topic and at least two providers','two AI / two rounds relay prior replies and selected models','collapse and reopen retains running conversation','copy full transcript','failure preserves earlier reply and stops relay','stop cancels active process','compact window panel fits','live extension increases current deadline','continuation keeps run ID / all earlier replies / adds user focus','native app restart restores saved discussion without model requests','timeout retry resumes only unfinished reply','all explicit agreement stops before round cap','every participant receives final-round summary notice','order controls respect endpoints / unchecked AI / running lock','continuation applies changed order and restores it after restart','new discussion follows custom three-AI order'],note:'Real Electron and backend DiscussionManager with local test CLI processes. Timeout UI uses a simulated timeout; native timer extension/cancellation is unit-tested. No vendor requests in this test.'};
+  const report={passed:true,packaged:!!packaged,version:'1.3.0',timestamp:new Date().toISOString(),checks:['discussion IPC rejects duplicate participants and invalid continuation / extension','requires topic and at least two providers','two AI / two rounds relay prior replies, selected models and shared project context','collapse and reopen retains running conversation','copy full transcript','failure preserves earlier reply and stops relay','stop cancels active process','compact window panel fits','live extension increases current deadline','continuation keeps run ID / all earlier replies / adds user focus','native app restart restores saved discussion without model requests','timeout retry resumes only unfinished reply','all explicit agreement stops before round cap','every participant receives final-round summary notice','order controls respect endpoints / unchecked AI / running lock','continuation applies changed order and restores it after restart','new discussion follows custom three-AI order'],note:'Real Electron and backend DiscussionManager with local test CLI processes. Timeout UI uses a simulated timeout; native timer extension/cancellation is unit-tested. No vendor requests in this test.'};
   await fs.writeFile(path.join(artifacts,`${prefix}discussion-e2e-report.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }catch(error){if(app){const page=await app.firstWindow().catch(()=>null);if(page)await page.screenshot({path:path.join(artifacts,`${prefix}discussion-failure.png`)}).catch(()=>{});}console.error(error);process.exitCode=1;}
-finally{if(app){const page=await app.firstWindow().catch(()=>null);if(page)await page.evaluate(()=>window.desk.stopDiscussion()).catch(()=>{});await app.close().catch(()=>{});}}
+finally{if(app){const page=await app.firstWindow().catch(()=>null);if(page)await page.evaluate(()=>window.desk.stopDiscussion()).catch(()=>{});await exitFixture(app).catch(()=>{});}}

@@ -160,3 +160,66 @@ test('custom answer order applies to each round, last speaker and continuation w
   assert.equal(manager.snapshot.runId,original.runId);assert.deepEqual(manager.snapshot.messages.slice(0,4),original.messages);
   assert.deepEqual(manager.snapshot.batches![0].participants,['codex','claude']);assert.deepEqual(manager.snapshot.batches![1].participants,['claude','codex']);
 });
+
+test('selected project files reach the assigned AI and the original assignment survives reload',async()=>{
+  const {mkdir,rm}=await import('node:fs/promises');
+  const root=await mkdtemp(path.join(os.tmpdir(),'trinity-discussion-project-'));
+  try{
+    const left=path.join(root,'first project'),right=path.join(root,'second project');
+    await mkdir(left);await mkdir(right);
+    await writeFile(path.join(left,'notes.md'),'FIRST_PROJECT_CONTEXT');
+    await writeFile(path.join(right,'notes.md'),'SECOND_PROJECT_CONTEXT');
+    const settings=defaultSettings();settings.projectPath=left;
+    const store=new DiscussionStore(path.join(root,'discussion.json'));
+    const prompts:string[]=[];
+    const run=async(_id:string,_model:string,prompt:string)=>{prompts.push(prompt);return '完成 [[TRINITY_OPEN]]';};
+    const manager=new DiscussionManager(run,()=>{},undefined,state=>store.save(state));
+    const shared={claude:{folder:left,files:['notes.md']},codex:{folder:left,files:['notes.md']}};
+    manager.start({...config,rounds:1,projects:shared},settings);
+    await until(()=>!manager.active);
+    assert.equal(prompts.length,2);
+    assert.ok(prompts.every(prompt=>prompt.includes('FIRST_PROJECT_CONTEXT')));
+    settings.projectMode='separate';settings.projectPaths.codex=right;
+    assert.throws(()=>manager.start({...config,projects:shared},settings),/專案設定/);
+    const separate={...shared,codex:{folder:right,files:['notes.md']}};
+    prompts.length=0;
+    manager.start({...config,rounds:1,projects:separate},settings);
+    await until(()=>!manager.active);await manager.flush();
+    assert.equal(prompts.length,2);
+    assert.ok(prompts[0].includes('FIRST_PROJECT_CONTEXT')&&!prompts[0].includes('SECOND_PROJECT_CONTEXT'));
+    assert.ok(prompts[1].includes('SECOND_PROJECT_CONTEXT')&&!prompts[1].includes('FIRST_PROJECT_CONTEXT'));
+
+    settings.projectPaths.codex=left;
+    const restored=new DiscussionManager(run,()=>{},await store.load());
+    restored.continue({runId:restored.snapshot.runId!,instruction:'',rounds:1,timeoutSeconds:30},settings);
+    await until(()=>!restored.active);
+    assert.ok(prompts.at(-1)!.includes('SECOND_PROJECT_CONTEXT'));
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('invalid project inputs block all model calls before the first turn',async()=>{
+  const {mkdir,rm,symlink}=await import('node:fs/promises');
+  const root=await mkdtemp(path.join(os.tmpdir(),'trinity-discussion-denied-'));
+  try{
+    const folder=path.join(root,'project');await mkdir(folder);
+    const outside=path.join(root,'outside.md');await writeFile(outside,'private');
+    await writeFile(path.join(folder,'ok.md'),'ok');
+    await writeFile(path.join(folder,'.env'),'secret');
+    await writeFile(path.join(folder,'large.md'),'x'.repeat(16*1024+1));
+    if(process.platform!=='win32')await symlink(outside,path.join(folder,'linked.md'));
+    const settings=defaultSettings();settings.projectPath=folder;
+    let calls=0;
+    const manager=new DiscussionManager(async()=>{calls++;return 'ok';},()=>{});
+    for(const file of ['../outside.md','.env','large.md',...(process.platform==='win32'?[]:['linked.md'])]){
+      manager.start({...config,rounds:1,projects:{claude:{folder,files:['ok.md']},codex:{folder,files:[file]}}},settings);
+      await until(()=>!manager.active);
+      assert.equal(manager.snapshot.status,'error');
+    }
+    assert.equal(calls,0);
+    const restricted=new DiscussionManager(async()=>{calls++;return 'ok';},()=>{},undefined,undefined,()=>false);
+    restricted.start({...config,projects:{claude:{folder,files:['ok.md']},codex:{folder,files:['ok.md']}}},settings);
+    await until(()=>!restricted.active);
+    assert.match(restricted.snapshot.error!,/允許範圍/);
+    assert.equal(calls,0);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
